@@ -1,9 +1,7 @@
-.PHONY: fmt vet test
+.PHONY: fmt vet test run-store
 
 fmt vet test:
-	@packages=$$(go list ./...) || exit 1; \
-	if [ -n "$$packages" ]; then \
-		go $@ ./...; \
-	else \
-		echo "make $@: в модуле пока нет Go-пакетов"; \
-	fi
+	go $@ ./...
+
+run-store:
+	go run ./cmd/store
