@@ -1,0 +1,194 @@
+openapi: 3.0.3
+info:
+  title: ФизBuild — Analysis
+  version: 1.0.0
+  description: |
+    Внутренний API проверки работ. Для вызова PUT возьмите идентификаторы
+    и исходное имя файла из ответа Store. Сервис скачает файл по HTTP.
+    Все ответы содержат заголовок `X-Request-ID`.
+servers:
+  - url: /
+paths:
+  /reports/{submission_id}:
+    parameters:
+      - name: submission_id
+        in: path
+        required: true
+        description: Значение submission.id из Store
+        schema: {type: string, format: uuid, example: 550e8400-e29b-41d4-a716-446655440000}
+    put:
+      tags: [Отчёты]
+      operationId: analyzeSubmission
+      summary: Проверить сохранённую работу
+      description: |
+        Первая проверка создаёт отчёт. Повторный запрос возвращает сохранённый
+        результат без скачивания файла. Пустая работа или невалидный ZIP приводят
+        к FAILED. При технической ошибке отчёт не создаётся.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assignment_id, artifact_id, original_name]
+              properties:
+                assignment_id: {type: string, minLength: 1, example: hw-2}
+                artifact_id: {type: string, format: uuid, example: a9b65177-8ec2-4c57-b7f1-97017ab365d1}
+                original_name: {type: string, minLength: 1, example: work.txt}
+      responses:
+        '201':
+          description: Проверка завершена, отчёт сохранён
+          headers:
+            Location:
+              schema: {type: string, example: /reports/550e8400-e29b-41d4-a716-446655440000}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Report'}
+        '200': {$ref: '#/components/responses/ExistingReport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404':
+          description: Store не нашёл артефакт
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: ARTIFACT_NOT_FOUND, message: artifact not found}
+        '413':
+          description: JSON превышает 64 КиБ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: REQUEST_TOO_LARGE, message: report request exceeds size limit}
+        '415':
+          description: Требуется application/json
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: UNSUPPORTED_MEDIA_TYPE, message: expected application/json}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502':
+          description: Некорректный ответ Store
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: INVALID_STORE_RESPONSE, message: invalid response from store}
+        '503':
+          description: Store недоступен
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: STORE_UNAVAILABLE, message: store is unavailable}
+        '504':
+          description: Истекло время ожидания Store
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: STORE_TIMEOUT, message: store request timed out}
+    get:
+      tags: [Отчёты]
+      operationId: getReport
+      summary: Получить отчёт по идентификатору сдачи
+      responses:
+        '200': {$ref: '#/components/responses/ExistingReport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404':
+          description: Отчёт отсутствует
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: REPORT_NOT_FOUND, message: report not found}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /assignments/{id}/reports:
+    get:
+      tags: [Отчёты]
+      operationId: listReports
+      summary: Получить готовые отчёты по заданию
+      description: Сдачи без отчёта видны только в сводке Gateway.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор задания
+          schema: {type: string, example: hw-2}
+      responses:
+        '200':
+          description: Массив завершённых проверок или пустой массив
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Report'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /health:
+    get:
+      tags: [Сервис]
+      operationId: analysisHealth
+      summary: Проверить доступность Analysis
+      responses:
+        '200':
+          description: Процесс отвечает, доступность Store не проверяется
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ok]}
+components:
+  schemas:
+    Report:
+      type: object
+      required: [id, submission_id, assignment_id, status, success, checks, analyzed_at]
+      properties:
+        id: {type: string, format: uuid, example: fba991df-ba7d-41b6-a101-c66a8b8ba034}
+        submission_id: {type: string, format: uuid, example: 550e8400-e29b-41d4-a716-446655440000}
+        assignment_id: {type: string, example: hw-2}
+        status: {type: string, enum: [PASSED, FAILED], example: PASSED}
+        success: {type: boolean, example: true}
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, passed, message]
+            properties:
+              name: {type: string, example: non_empty}
+              passed: {type: boolean, example: true}
+              message: {type: string, example: File is not empty}
+        analyzed_at: {type: string, format: date-time, example: '2026-04-15T12:30:01Z'}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
+  responses:
+    ExistingReport:
+      description: Отчёт найден
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Report'}
+    BadRequest:
+      description: Некорректный запрос или отсутствуют обязательные данные
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error: {code: INVALID_SUBMISSION, message: assignment ID is required}
+    InternalError:
+      description: Внутренняя ошибка Analysis
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error: {code: INTERNAL_ERROR, message: internal server error}
