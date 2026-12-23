@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Waloid24/system_design_2/api"
 	"github.com/Waloid24/system_design_2/internal/gateway/usecase"
 	"github.com/Waloid24/system_design_2/internal/platform/httpx"
 )
@@ -17,6 +18,7 @@ type handler struct {
 func NewRouter(service *usecase.Service, maxFileSize int64) http.Handler {
 	h := &handler{service: service, maxFileSize: maxFileSize}
 	mux := http.NewServeMux()
+	api.Register(mux, api.Gateway)
 	mux.HandleFunc("POST /api/v1/submissions", h.submit)
 	mux.HandleFunc("GET /api/v1/submissions/{id}", h.submission)
 	mux.HandleFunc("GET /api/v1/artifacts/{id}", h.download)

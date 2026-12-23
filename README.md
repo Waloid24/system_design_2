@@ -30,6 +30,28 @@ make run-gateway   # или go run ./cmd/gateway
 `STORE_URL=http://127.0.0.1:8081`, `ANALYSIS_URL=http://127.0.0.1:8082`
 и `MAX_FILE_SIZE=10485760` (10 МиБ). Задайте одинаковый лимит во всех процессах.
 
+### Swagger UI и OpenAPI
+
+После запуска откройте Swagger UI нужного сервиса. Интерфейс и спецификации
+OpenAPI 3.0.3 встроены в приложения. Браузеру не требуется доступ к CDN.
+
+| Сервис | Swagger UI | OpenAPI | Файл в репозитории |
+|---|---|---|---|
+| Gateway (публичный API) | [Открыть](http://127.0.0.1:8080/swagger/) | [Скачать YAML](http://127.0.0.1:8080/openapi.yaml) | [gateway.yaml](api/gateway.yaml) |
+| Store (внутренний API) | [Открыть](http://127.0.0.1:8081/swagger/) | [Скачать YAML](http://127.0.0.1:8081/openapi.yaml) | [store.yaml](api/store.yaml) |
+| Analysis (внутренний API) | [Открыть](http://127.0.0.1:8082/swagger/) | [Скачать YAML](http://127.0.0.1:8082/openapi.yaml) | [analysis.yaml](api/analysis.yaml) |
+
+Для демонстрации достаточно [Swagger UI Gateway](http://127.0.0.1:8080/swagger/):
+
+1. Раскройте `POST /api/v1/submissions` → **Try it out**. Укажите `student_id`
+   и `assignment_id` (например, `ivanov` и `hw-2`), выберите `testdata/valid.zip`
+   и нажмите **Execute**. Ожидается `201` и `report.status: PASSED`.
+2. Скопируйте `submission.id` из ответа в `GET /api/v1/submissions/{id}/report`.
+   Для скачивания через `GET /api/v1/artifacts/{id}` используйте `submission.artifact_id`.
+3. Сдайте `testdata/corrupted.zip` по тому же заданию. Ожидается `201` и `FAILED`.
+4. В `GET /api/v1/assignments/{id}/reports` укажите `hw-2`. В сводке будут видны
+   обе попытки и все предыдущие сдачи этого задания.
+
 ### Сдача через Gateway
 
 ```sh

@@ -1,0 +1,195 @@
+openapi: 3.0.3
+info:
+  title: ФизBuild — Store
+  version: 1.0.0
+  description: |
+    Внутренний API хранения. Прямой вызов POST /submissions сохраняет файл
+    и регистрирует сдачу без запуска анализа. Для полного сценария используйте Gateway.
+    Все ответы содержат заголовок `X-Request-ID`.
+servers:
+  - url: /
+paths:
+  /submissions:
+    post:
+      tags: [Сдачи]
+      operationId: createSubmission
+      summary: Сохранить файл и зарегистрировать сдачу
+      description: Пустой файл допустим. Размер одного файла по умолчанию ограничен 10 МиБ.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [student_id, assignment_id, file]
+              properties:
+                student_id: {type: string, minLength: 1, example: ivanov}
+                assignment_id: {type: string, minLength: 1, example: hw-2}
+                file: {type: string, format: binary}
+      responses:
+        '201':
+          description: Созданы сдача и артефакт
+          headers:
+            Location:
+              schema: {type: string, example: /submissions/550e8400-e29b-41d4-a716-446655440000}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Details'}
+        '400':
+          description: Неверная форма или отсутствуют обязательные поля
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: INVALID_SUBMISSION, message: student ID is required}
+        '413':
+          description: Превышен лимит загрузки
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: UPLOAD_TOO_LARGE, message: upload exceeds size limit}
+        '415':
+          description: Требуется multipart/form-data
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: UNSUPPORTED_MEDIA_TYPE, message: expected multipart/form-data}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /submissions/{id}:
+    get:
+      tags: [Сдачи]
+      operationId: getSubmission
+      summary: Получить сдачу и метаданные файла
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Значение submission.id
+          schema: {type: string, format: uuid, example: 550e8400-e29b-41d4-a716-446655440000}
+      responses:
+        '200':
+          description: Сдача и артефакт
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Details'}
+        '404':
+          description: Сдача не найдена
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: SUBMISSION_NOT_FOUND, message: submission not found}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /assignments/{id}/submissions:
+    get:
+      tags: [Сдачи]
+      operationId: listSubmissions
+      summary: Получить все попытки по заданию
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор задания
+          schema: {type: string, example: hw-2}
+      responses:
+        '200':
+          description: Список сдач в хронологическом порядке или пустой массив
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Submission'}
+        '400':
+          description: Пустой идентификатор задания
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /artifacts/{id}:
+    get:
+      tags: [Артефакты]
+      operationId: downloadArtifact
+      summary: Скачать сохранённый файл
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Значение artifact.id
+          schema: {type: string, format: uuid, example: a9b65177-8ec2-4c57-b7f1-97017ab365d1}
+      responses:
+        '200':
+          description: Исходный файл
+          headers:
+            Content-Disposition:
+              schema: {type: string, example: 'attachment; filename=work.txt'}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '404':
+          description: Артефакт не найден
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: ARTIFACT_NOT_FOUND, message: artifact not found}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /health:
+    get:
+      tags: [Сервис]
+      operationId: storeHealth
+      summary: Проверить доступность Store
+      responses:
+        '200':
+          description: Процесс отвечает
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ok]}
+components:
+  schemas:
+    Details:
+      type: object
+      required: [submission, artifact]
+      properties:
+        submission: {$ref: '#/components/schemas/Submission'}
+        artifact: {$ref: '#/components/schemas/Artifact'}
+    Submission:
+      type: object
+      required: [id, student_id, assignment_id, artifact_id, submitted_at]
+      properties:
+        id: {type: string, format: uuid, example: 550e8400-e29b-41d4-a716-446655440000}
+        student_id: {type: string, example: ivanov}
+        assignment_id: {type: string, example: hw-2}
+        artifact_id: {type: string, format: uuid, example: a9b65177-8ec2-4c57-b7f1-97017ab365d1}
+        submitted_at: {type: string, format: date-time, example: '2026-04-15T12:30:00Z'}
+    Artifact:
+      type: object
+      required: [id, original_name, size_bytes, created_at]
+      properties:
+        id: {type: string, format: uuid, example: a9b65177-8ec2-4c57-b7f1-97017ab365d1}
+        original_name: {type: string, example: work.txt}
+        size_bytes: {type: integer, format: int64, minimum: 0, example: 15}
+        created_at: {type: string, format: date-time, example: '2026-04-15T12:30:00Z'}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
+  responses:
+    InternalError:
+      description: Внутренняя ошибка Store
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error: {code: INTERNAL_ERROR, message: internal server error}

@@ -1,0 +1,368 @@
+openapi: 3.0.3
+info:
+  title: ФизBuild — API Gateway
+  version: 1.0.0
+  description: |
+    Публичный API для студента и преподавателя. Начните с POST /api/v1/submissions:
+    нажмите **Try it out**, укажите студента и задание, выберите файл из `testdata/`.
+    Используйте `submission.id` для просмотра отчёта и `submission.artifact_id` для скачивания.
+    Для диагностики каждый ответ содержит заголовок `X-Request-ID`.
+servers:
+  - url: /
+tags:
+  - name: Сдачи
+  - name: Отчёты
+  - name: Сервис
+paths:
+  /api/v1/submissions:
+    post:
+      tags: [Сдачи]
+      operationId: submitWork
+      summary: Сдать работу и сразу получить отчёт
+      description: |
+        Каждая загрузка создаёт новую попытку. Лимит файла по умолчанию — 10 МиБ.
+        Для ZIP проверяются целостность и наличие непустого файла. Для остальных файлов
+        достаточно ненулевого размера. Отрицательный результат проверки — `201` и `FAILED`.
+        При ошибке после сохранения используйте `retry_url` вместо повторной загрузки.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [student_id, assignment_id, file]
+              properties:
+                student_id: {type: string, minLength: 1, example: ivanov}
+                assignment_id: {type: string, minLength: 1, example: hw-2}
+                file: {type: string, format: binary, description: Один файл или ZIP-архив}
+      responses:
+        '201':
+          description: Сдача и отчёт сохранены
+          headers:
+            Location:
+              description: Адрес созданной сдачи
+              schema: {type: string, example: /api/v1/submissions/550e8400-e29b-41d4-a716-446655440000}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [submission, report]
+                properties:
+                  submission: {$ref: '#/components/schemas/Submission'}
+                  report: {$ref: '#/components/schemas/Report'}
+        '400':
+          description: Некорректная форма, отсутствуют обязательные поля или передано несколько файлов
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: INVALID_SUBMISSION, message: 'student_id, assignment_id and file name are required'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413':
+          description: Превышен лимит загрузки
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: UPLOAD_TOO_LARGE, message: upload exceeds size limit}
+        '415':
+          description: Требуется multipart/form-data
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                error: {code: UNSUPPORTED_MEDIA_TYPE, message: expected multipart/form-data}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503':
+          description: Если Store подтвердил сохранение, ответ содержит сдачу и путь для повторной проверки
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SubmissionError'}
+              examples:
+                saved:
+                  summary: Работа сохранена, Analysis недоступен
+                  value:
+                    error: {code: ANALYSIS_UNAVAILABLE, message: Submission saved. ANALYSIS is unavailable}
+                    submission:
+                      id: 550e8400-e29b-41d4-a716-446655440000
+                      student_id: ivanov
+                      assignment_id: hw-2
+                      artifact_id: a9b65177-8ec2-4c57-b7f1-97017ab365d1
+                      submitted_at: '2026-04-15T12:30:00Z'
+                    retry_url: /api/v1/submissions/550e8400-e29b-41d4-a716-446655440000/analyze
+                unavailable:
+                  summary: Store недоступен
+                  value:
+                    error: {code: STORE_UNAVAILABLE, message: STORE is unavailable}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /api/v1/submissions/{id}:
+    get:
+      tags: [Сдачи]
+      operationId: getSubmission
+      summary: Получить сдачу и метаданные файла
+      parameters:
+        - $ref: '#/components/parameters/SubmissionID'
+      responses:
+        '200':
+          description: Данные из Store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [submission, artifact]
+                properties:
+                  submission: {$ref: '#/components/schemas/Submission'}
+                  artifact: {$ref: '#/components/schemas/Artifact'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /api/v1/artifacts/{id}:
+    get:
+      tags: [Сдачи]
+      operationId: downloadArtifact
+      summary: Скачать исходный файл
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Значение submission.artifact_id
+          schema: {type: string, format: uuid, example: a9b65177-8ec2-4c57-b7f1-97017ab365d1}
+      responses:
+        '200':
+          description: Содержимое артефакта
+          headers:
+            Content-Disposition:
+              schema: {type: string, example: 'attachment; filename=work.txt'}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /api/v1/submissions/{id}/report:
+    get:
+      tags: [Отчёты]
+      operationId: getSubmissionReport
+      summary: Получить результат проверки
+      description: Если сдача зарегистрирована, но отчёт ещё не создан, статус — NOT_ANALYZED.
+      parameters:
+        - $ref: '#/components/parameters/SubmissionID'
+      responses:
+        '200':
+          description: Сохранённый отчёт либо сведения об отсутствии результата
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Report'
+                  - $ref: '#/components/schemas/NotAnalyzed'
+              examples:
+                failed:
+                  summary: Пустой файл
+                  value:
+                    id: fba991df-ba7d-41b6-a101-c66a8b8ba034
+                    submission_id: 550e8400-e29b-41d4-a716-446655440000
+                    assignment_id: hw-2
+                    status: FAILED
+                    success: false
+                    checks:
+                      - {name: non_empty, passed: false, message: File is empty}
+                    analyzed_at: '2026-04-15T12:30:01Z'
+                pending:
+                  summary: Проверка не завершена
+                  value:
+                    submission_id: 550e8400-e29b-41d4-a716-446655440000
+                    status: NOT_ANALYZED
+                    success: null
+                    report: null
+        '404': {$ref: '#/components/responses/NotFound'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /api/v1/submissions/{id}/analyze:
+    post:
+      tags: [Отчёты]
+      operationId: retryAnalysis
+      summary: Завершить проверку сохранённой работы
+      description: Запрос без тела. Если отчёт уже есть, вернётся исходный результат без новой сдачи.
+      parameters:
+        - $ref: '#/components/parameters/SubmissionID'
+      responses:
+        '200':
+          description: Новый или уже существующий отчёт
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Report'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /api/v1/assignments/{id}/reports:
+    get:
+      tags: [Отчёты]
+      operationId: getAssignmentSummary
+      summary: Посмотреть сводку и все попытки по заданию
+      description: Учитываются все сдачи каждого студента. При недоступности сервиса неполная сводка не выдаётся.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор задания
+          schema: {type: string, example: hw-2}
+      responses:
+        '200':
+          description: Статистика и список сдач, включая непроверенные
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssignmentSummary'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /health:
+    get:
+      tags: [Сервис]
+      operationId: gatewayHealth
+      summary: Проверить доступность Gateway
+      responses:
+        '200':
+          description: Процесс отвечает, доступность зависимостей не проверяется
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ok]}
+components:
+  parameters:
+    SubmissionID:
+      name: id
+      in: path
+      required: true
+      description: Значение submission.id
+      schema: {type: string, format: uuid, example: 550e8400-e29b-41d4-a716-446655440000}
+  schemas:
+    Submission:
+      type: object
+      required: [id, student_id, assignment_id, artifact_id, submitted_at]
+      properties:
+        id: {type: string, format: uuid, example: 550e8400-e29b-41d4-a716-446655440000}
+        student_id: {type: string, example: ivanov}
+        assignment_id: {type: string, example: hw-2}
+        artifact_id: {type: string, format: uuid, example: a9b65177-8ec2-4c57-b7f1-97017ab365d1}
+        submitted_at: {type: string, format: date-time, example: '2026-04-15T12:30:00Z'}
+    Artifact:
+      type: object
+      required: [id, original_name, size_bytes, created_at]
+      properties:
+        id: {type: string, format: uuid, example: a9b65177-8ec2-4c57-b7f1-97017ab365d1}
+        original_name: {type: string, example: work.txt}
+        size_bytes: {type: integer, format: int64, minimum: 0, example: 15}
+        created_at: {type: string, format: date-time, example: '2026-04-15T12:30:00Z'}
+    Report:
+      type: object
+      required: [id, submission_id, assignment_id, status, success, checks, analyzed_at]
+      properties:
+        id: {type: string, format: uuid, example: fba991df-ba7d-41b6-a101-c66a8b8ba034}
+        submission_id: {type: string, format: uuid, example: 550e8400-e29b-41d4-a716-446655440000}
+        assignment_id: {type: string, example: hw-2}
+        status: {type: string, enum: [PASSED, FAILED], example: PASSED}
+        success: {type: boolean, example: true}
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, passed, message]
+            properties:
+              name: {type: string, example: non_empty}
+              passed: {type: boolean, example: true}
+              message: {type: string, example: File is not empty}
+        analyzed_at: {type: string, format: date-time, example: '2026-04-15T12:30:01Z'}
+    NotAnalyzed:
+      type: object
+      required: [submission_id, status, success, report]
+      properties:
+        submission_id: {type: string, format: uuid}
+        status: {type: string, enum: [NOT_ANALYZED]}
+        success: {type: boolean, nullable: true, enum: [null]}
+        report: {type: object, nullable: true, enum: [null]}
+    AssignmentSummary:
+      type: object
+      required: [assignment_id, summary, submissions]
+      properties:
+        assignment_id: {type: string, example: hw-2}
+        summary:
+          type: object
+          required: [total, passed, failed, not_analyzed]
+          properties:
+            total: {type: integer, minimum: 0, example: 1}
+            passed: {type: integer, minimum: 0, example: 1}
+            failed: {type: integer, minimum: 0, example: 0}
+            not_analyzed: {type: integer, minimum: 0, example: 0}
+        submissions:
+          type: array
+          items:
+            type: object
+            required: [submission_id, student_id, submitted_at, status, success]
+            properties:
+              submission_id: {type: string, format: uuid, example: 550e8400-e29b-41d4-a716-446655440000}
+              student_id: {type: string, example: ivanov}
+              submitted_at: {type: string, format: date-time, example: '2026-04-15T12:30:00Z'}
+              status: {type: string, enum: [PASSED, FAILED, NOT_ANALYZED]}
+              success: {type: boolean, nullable: true, example: true, description: null для непроверенной сдачи}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
+    SubmissionError:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          properties:
+            submission: {$ref: '#/components/schemas/Submission'}
+            retry_url: {type: string, description: Путь для POST без повторной загрузки файла}
+  responses:
+    NotFound:
+      description: Сдача или артефакт не найдены
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error: {code: SUBMISSION_NOT_FOUND, message: submission not found}
+    InternalError:
+      description: Внутренняя ошибка Gateway
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error: {code: INTERNAL_ERROR, message: internal server error}
+    BadGateway:
+      description: Некорректный ответ зависимого сервиса
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error: {code: INVALID_STORE_RESPONSE, message: invalid response from STORE}
+    Unavailable:
+      description: Зависимый сервис недоступен
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error: {code: STORE_UNAVAILABLE, message: STORE is unavailable}
+    Timeout:
+      description: Истекло время ожидания зависимого сервиса
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error: {code: STORE_TIMEOUT, message: STORE request timed out}
