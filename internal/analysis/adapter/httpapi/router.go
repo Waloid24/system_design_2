@@ -16,5 +16,5 @@ func NewRouter(service *usecase.Service) http.Handler {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	return mux
+	return httpx.WithRequestID(mux)
 }

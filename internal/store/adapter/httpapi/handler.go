@@ -5,7 +5,6 @@ import (
 	"io"
 	"log/slog"
 	"mime"
-	"mime/multipart"
 	"net/http"
 	"strconv"
 
@@ -20,39 +19,8 @@ type handler struct {
 }
 
 func (h *handler) createSubmission(w http.ResponseWriter, r *http.Request) {
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "multipart/form-data" {
-		httpx.WriteError(w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "expected multipart/form-data")
-		return
-	}
-
-	// Bound the entire request separately so multipart headers do not count as file bytes.
-	const formOverhead = 64 << 10
-	r.Body = http.MaxBytesReader(w, r.Body, h.maxFileSize+formOverhead)
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		var limitErr *http.MaxBytesError
-		if errors.As(err, &limitErr) || errors.Is(err, multipart.ErrMessageTooLarge) {
-			writeTooLarge(w)
-		} else {
-			httpx.WriteError(w, http.StatusBadRequest, "INVALID_MULTIPART", "invalid multipart form")
-		}
-		return
-	}
-	defer r.MultipartForm.RemoveAll()
-
-	files := r.MultipartForm.File["file"]
-	if len(files) != 1 || len(r.MultipartForm.File) != 1 {
-		httpx.WriteError(w, http.StatusBadRequest, "INVALID_FILE", "expected exactly one file in field file")
-		return
-	}
-	header := files[0]
-	if header.Size > h.maxFileSize {
-		writeTooLarge(w)
-		return
-	}
-	file, err := header.Open()
-	if err != nil {
-		writeError(w, err)
+	file, name, ok := httpx.ReadUpload(w, r, h.maxFileSize)
+	if !ok {
 		return
 	}
 	defer file.Close()
@@ -60,7 +28,7 @@ func (h *handler) createSubmission(w http.ResponseWriter, r *http.Request) {
 	details, err := h.service.CreateSubmission(r.Context(), usecase.CreateSubmissionInput{
 		StudentID:    r.PostForm.Get("student_id"),
 		AssignmentID: r.PostForm.Get("assignment_id"),
-		FileName:     header.Filename,
+		FileName:     name,
 		File:         file,
 	})
 	if err != nil {
@@ -109,10 +77,6 @@ func (h *handler) getArtifact(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.Copy(w, file); err != nil {
 		slog.Error("stream artifact", "id", meta.ID, "error", err)
 	}
-}
-
-func writeTooLarge(w http.ResponseWriter) {
-	httpx.WriteError(w, http.StatusRequestEntityTooLarge, "UPLOAD_TOO_LARGE", "upload exceeds size limit")
 }
 
 func writeError(w http.ResponseWriter, err error) {

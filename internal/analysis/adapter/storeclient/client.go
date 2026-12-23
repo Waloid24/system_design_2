@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Waloid24/system_design_2/internal/analysis/usecase"
+	"github.com/Waloid24/system_design_2/internal/platform/httpx"
 )
 
 type Client struct {
@@ -39,6 +40,7 @@ func (c *Client) GetArtifact(ctx context.Context, id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("X-Request-ID", httpx.RequestID(ctx))
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, requestError(err, usecase.ErrStoreUnavailable)
