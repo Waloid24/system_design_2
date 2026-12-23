@@ -1,7 +1,10 @@
-.PHONY: fmt vet test run-store run-analysis run-gateway
+.PHONY: fmt vet test test-integration run-store run-analysis run-gateway
 
 fmt vet test:
 	go $@ ./...
+
+test-integration:
+	go test -count=1 ./tests/integration
 
 run-store:
 	go run ./cmd/store
